@@ -36,9 +36,13 @@ Pendant une capture, le widget devient transparent et retrouve son contraste au 
 
 ## Android
 
-Le projet natif se trouve dans `android/`. L’APK de test est généré sous le nom `dist/ScreenWatcher-Android-0.3.0-debug.apk` et s’installe sur Android 10 ou ultérieur.
+Le projet natif se trouve dans `android/`. L’APK de test est généré sous le nom `dist/ScreenWatcher-Android-0.3.1-debug.apk` et s’installe sur Android 10 ou ultérieur.
 
-- Bulle rouge déplaçable au-dessus des applications.
+- Ouvrir l’app active ou réactive automatiquement la bulle rouge.
+- La bulle reste disponible après la fermeture de l’app et après le redémarrage de l’appareil.
+- Un appui long de 700 ms, confirmé par une vibration et une animation, la ferme jusqu’à la prochaine ouverture de ScreenWatcher.
+- Une action **Masquer** est aussi disponible dans la notification persistante Android.
+- Bulle rouge déplaçable au-dessus des applications sans déclencher l’appui long pendant le glissement.
 - Panneau translucide pendant la capture et la finalisation, puis check vert pendant deux secondes.
 - Vidéo MP4 H.264 en résolution native ou 1080p maximum, à 30 ou 60 FPS.
 - Audio interne Android, microphone ou vidéo silencieuse.

@@ -25,6 +25,7 @@ final class Prefs {
     int fps() { return data.getInt("fps", 30); }
     int bubbleX() { return data.getInt("bubble_x", 20); }
     int bubbleY() { return data.getInt("bubble_y", 220); }
+    boolean bubbleEnabled() { return data.getBoolean("bubble_enabled", false); }
 
     void save(String mode, String audio, String quality, int fps) {
         data.edit().putString("mode", mode).putString("audio", audio)
@@ -33,6 +34,10 @@ final class Prefs {
 
     void saveBubble(int x, int y) {
         data.edit().putInt("bubble_x", x).putInt("bubble_y", y).apply();
+    }
+
+    void setBubbleEnabled(boolean enabled) {
+        data.edit().putBoolean("bubble_enabled", enabled).apply();
     }
 
     static int indexOf(String[] values, String wanted) {

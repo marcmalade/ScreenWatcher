@@ -5,12 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.Drawable;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
@@ -20,6 +18,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -64,11 +63,20 @@ public final class CaptureService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null && !prefs.bubbleEnabled()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         String action = intent == null ? ACTION_SHOW : intent.getAction();
-        if (ACTION_SHOW.equals(action)) showIdleBubble();
+        if (ACTION_SHOW.equals(action)) {
+            prefs.setBubbleEnabled(true);
+            startIdleForeground();
+            showIdleBubble();
+        }
         else if (ACTION_HIDE.equals(action)) {
-            if (!recording && !stopping) removeOverlay();
+            dismissBubble(false);
         } else if (ACTION_START.equals(action)) {
+            prefs.setBubbleEnabled(true);
             beginCapture(intent);
         } else if (ACTION_STOP.equals(action)) {
             stopCapture();
@@ -79,16 +87,20 @@ public final class CaptureService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private void showIdleBubble() {
-        if (!Settings.canDrawOverlays(this) || recording || stopping) return;
+        if (!prefs.bubbleEnabled() || !Settings.canDrawOverlays(this) || recording || stopping) return;
         ensureOverlay(dp(72), dp(72));
+        overlay.animate().cancel();
         overlay.setAlpha(1f);
+        overlay.setScaleX(1f);
+        overlay.setScaleY(1f);
         overlay.setBackgroundColor(0x00000000);
         overlay.removeAllViews();
         View button = new View(this);
         button.setBackgroundResource(R.drawable.bubble_red);
+        button.setContentDescription("Démarrer une capture. Appui long pour fermer ScreenWatcher.");
         FrameLayout.LayoutParams buttonParams = new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER);
         overlay.addView(button, buttonParams);
-        button.setOnTouchListener(new DragTapListener(this::requestCapture));
+        button.setOnTouchListener(new DragTapListener(this::requestCapture, () -> dismissBubble(true)));
     }
 
     private void requestCapture() {
@@ -122,7 +134,7 @@ public final class CaptureService extends Service {
         textParams.gravity = Gravity.CENTER_VERTICAL | Gravity.END;
         textParams.rightMargin = dp(10);
         overlay.addView(status, textParams);
-        status.setOnTouchListener(new DragTapListener(null));
+        status.setOnTouchListener(new DragTapListener(null, null));
     }
 
     private void showSuccessBubble() {
@@ -137,7 +149,9 @@ public final class CaptureService extends Service {
         check.setTextSize(28);
         check.setBackgroundResource(R.drawable.bubble_green);
         overlay.addView(check, new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER));
-        mainHandler.postDelayed(this::showIdleBubble, 2000);
+        mainHandler.postDelayed(() -> {
+            if (prefs.bubbleEnabled()) showIdleBubble();
+        }, 2000);
     }
 
     private void ensureOverlay(int width, int height) {
@@ -169,10 +183,28 @@ public final class CaptureService extends Service {
 
     private void removeOverlay() {
         if (overlay != null) {
+            overlay.animate().cancel();
             windowManager.removeView(overlay);
             overlay = null;
             overlayParams = null;
         }
+    }
+
+    private void dismissBubble(boolean fromLongPress) {
+        if (recording || stopping) {
+            Toast.makeText(this, "Arrêtez d’abord la capture.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        prefs.setBubbleEnabled(false);
+        if (fromLongPress && overlay != null) overlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        Runnable finish = () -> {
+            removeOverlay();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            Toast.makeText(this, "Bouton fermé · rouvrez ScreenWatcher pour le relancer", Toast.LENGTH_LONG).show();
+        };
+        if (overlay == null) finish.run();
+        else overlay.animate().alpha(0f).scaleX(0.68f).scaleY(0.68f).setDuration(180).withEndAction(finish).start();
     }
 
     private void beginCapture(Intent intent) {
@@ -216,8 +248,8 @@ public final class CaptureService extends Service {
                 if (!file.delete()) file.deleteOnExit();
                 engine = null;
                 stopping = false;
-                stopForeground(STOP_FOREGROUND_REMOVE);
                 mainHandler.post(() -> {
+                    startIdleForeground();
                     showSuccessBubble();
                     Toast.makeText(this, "Capture enregistrée · " + published.getLastPathSegment(), Toast.LENGTH_LONG).show();
                 });
@@ -232,33 +264,47 @@ public final class CaptureService extends Service {
     private void fail(Exception error) {
         recording = false;
         stopping = false;
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        startIdleForeground();
         showIdleBubble();
         Toast.makeText(this, "ScreenWatcher · " + error.getMessage(), Toast.LENGTH_LONG).show();
     }
 
     private void createNotificationChannel() {
-        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Captures ScreenWatcher", NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("État de l’enregistrement d’écran");
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Bouton ScreenWatcher", NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("Maintient le bouton de capture disponible après la fermeture de l’application");
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
     }
 
-    private Notification notification(String text) {
-        PendingIntent stop = PendingIntent.getService(this, 7,
-                new Intent(this, CaptureService.class).setAction(ACTION_STOP),
+    private Notification notification(String text, boolean capturing) {
+        PendingIntent action = PendingIntent.getService(this, capturing ? 7 : 8,
+                new Intent(this, CaptureService.class).setAction(capturing ? ACTION_STOP : ACTION_HIDE),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(this, 9,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle("ScreenWatcher")
                 .setContentText(text)
+                .setContentIntent(open)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
-                .addAction(new Notification.Action.Builder(null, "Arrêter", stop).build())
+                .addAction(new Notification.Action.Builder(null, capturing ? "Arrêter" : "Masquer", action).build())
                 .build();
     }
 
+    private void startIdleForeground() {
+        if (!prefs.bubbleEnabled()) return;
+        Notification notification = notification("Bouton actif · appui long pour le fermer", false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            startForeground(NOTIFICATION_ID, notification, 0);
+        else startForeground(NOTIFICATION_ID, notification);
+    }
+
     private void startCaptureForeground(String text) {
-        Notification notification = notification(text);
+        Notification notification = notification(text, true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             if ("mic".equals(prefs.audio()) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
@@ -268,7 +314,7 @@ public final class CaptureService extends Service {
     }
 
     private void updateNotification(String text) {
-        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(text));
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(text, true));
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -282,11 +328,17 @@ public final class CaptureService extends Service {
 
     private final class DragTapListener implements View.OnTouchListener {
         private final Runnable tap;
+        private final Runnable longPress;
         private int startX, startY;
         private float downRawX, downRawY;
         private boolean moved;
+        private boolean longPressed;
+        private Runnable pendingLongPress;
 
-        DragTapListener(Runnable tap) { this.tap = tap; }
+        DragTapListener(Runnable tap, Runnable longPress) {
+            this.tap = tap;
+            this.longPress = longPress;
+        }
 
         @Override
         public boolean onTouch(View view, MotionEvent event) {
@@ -297,20 +349,37 @@ public final class CaptureService extends Service {
                 downRawX = event.getRawX();
                 downRawY = event.getRawY();
                 moved = false;
+                longPressed = false;
+                if (longPress != null) {
+                    pendingLongPress = () -> {
+                        if (!moved && overlayParams != null) {
+                            longPressed = true;
+                            longPress.run();
+                        }
+                    };
+                    mainHandler.postDelayed(pendingLongPress, 700);
+                }
                 return true;
             }
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
                 int dx = Math.round(event.getRawX() - downRawX);
                 int dy = Math.round(event.getRawY() - downRawY);
                 moved |= Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5);
+                if (moved && pendingLongPress != null) mainHandler.removeCallbacks(pendingLongPress);
                 overlayParams.x = Math.max(0, startX + dx);
                 overlayParams.y = Math.max(0, startY + dy);
                 windowManager.updateViewLayout(overlay, overlayParams);
                 return true;
             }
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                if (pendingLongPress != null) mainHandler.removeCallbacks(pendingLongPress);
+                if (longPressed || overlayParams == null) return true;
                 prefs.saveBubble(overlayParams.x, overlayParams.y);
                 if (!moved && tap != null) tap.run();
+                return true;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && pendingLongPress != null) {
+                mainHandler.removeCallbacks(pendingLongPress);
                 return true;
             }
             return false;

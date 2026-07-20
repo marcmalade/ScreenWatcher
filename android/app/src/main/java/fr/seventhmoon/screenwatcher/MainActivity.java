@@ -40,8 +40,9 @@ public final class MainActivity extends Activity {
         findViewById(R.id.showBubble).setOnClickListener(view -> showBubble());
         findViewById(R.id.hideBubble).setOnClickListener(view -> {
             startService(new Intent(this, CaptureService.class).setAction(CaptureService.ACTION_HIDE));
-            status.setText("Bouton masqué. Vos préférences sont conservées.");
+            status.setText("Bouton fermé. Rouvrez ScreenWatcher pour le relancer.");
         });
+        if (Settings.canDrawOverlays(this)) activateBubble(false, false);
         handleIntent(getIntent());
     }
 
@@ -57,7 +58,11 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (pendingShowBubble && Settings.canDrawOverlays(this)) {
             pendingShowBubble = false;
-            startOverlayService();
+            activateBubble(true, true);
+        } else if (Settings.canDrawOverlays(this) && !prefs.bubbleEnabled()) {
+            // Une activité déjà présente en mémoire ne repasse pas par onCreate :
+            // son retour au premier plan doit donc réarmer la bulle ici aussi.
+            activateBubble(false, false);
         }
     }
 
@@ -106,14 +111,16 @@ public final class MainActivity extends Activity {
             startActivityForResult(permission, REQUEST_OVERLAY);
             return;
         }
-        startOverlayService();
+        activateBubble(true, true);
     }
 
-    private void startOverlayService() {
-        startService(new Intent(this, CaptureService.class).setAction(CaptureService.ACTION_SHOW));
-        status.setText("Bouton actif · touchez-le pour capturer, déplacez-le par glissement.");
-        Toast.makeText(this, "Bouton ScreenWatcher activé", Toast.LENGTH_SHORT).show();
-        moveTaskToBack(true);
+    private void activateBubble(boolean moveToBackground, boolean announce) {
+        Intent service = new Intent(this, CaptureService.class).setAction(CaptureService.ACTION_SHOW);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service);
+        else startService(service);
+        status.setText("Bouton actif · toucher pour capturer · maintenir pour fermer.");
+        if (announce) Toast.makeText(this, "Bouton ScreenWatcher activé", Toast.LENGTH_SHORT).show();
+        if (moveToBackground) moveTaskToBack(true);
     }
 
     private void handleIntent(Intent intent) {
