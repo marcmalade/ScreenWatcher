@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'none'; connect-src 'none'">
+    <title>ScreenWatcher</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="widget" id="widget">
+      <section class="compact" aria-label="Commandes d'enregistrement">
+        <div class="drag-zone" aria-label="Déplacer ScreenWatcher">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+
+        <button class="record-button" id="recordButton" type="button" aria-label="Démarrer l'enregistrement">
+          <span class="record-shape"></span>
+          <span class="pulse-ring"></span>
+          <svg class="check-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 12.5 3.4 3.4 7.7-8"/></svg>
+        </button>
+
+        <div class="capture-readout">
+          <div class="mode-line">
+            <span class="mode-badge" id="modeBadge">H.264</span>
+            <span class="live-dot"></span>
+            <span class="timer" id="timer">00:00</span>
+          </div>
+          <span class="status" id="status">Prêt à sampler</span>
+        </div>
+
+        <button class="icon-button pause-button" id="pauseButton" type="button" aria-label="Mettre en pause" title="Pause" hidden>
+          <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12M16 6v12"/></svg>
+          <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 9 6-9 6V6Z"/></svg>
+        </button>
+
+        <button class="icon-button settings-button" id="settingsButton" type="button" aria-label="Ouvrir les réglages" title="Réglages">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5Z"/>
+            <path d="M19.4 13.5a7.8 7.8 0 0 0 .05-1.5 7.8 7.8 0 0 0-.05-1.5l2-1.55-2-3.45-2.45 1a8.3 8.3 0 0 0-2.6-1.5L14 2.4h-4L9.65 5a8.3 8.3 0 0 0-2.6 1.5l-2.45-1-2 3.45 2 1.55a7.8 7.8 0 0 0-.05 1.5 7.8 7.8 0 0 0 .05 1.5l-2 1.55 2 3.45 2.45-1a8.3 8.3 0 0 0 2.6 1.5l.35 2.6h4l.35-2.6a8.3 8.3 0 0 0 2.6-1.5l2.45 1 2-3.45-2-1.55Z"/>
+          </svg>
+        </button>
+      </section>
+
+      <section class="settings-panel" id="settingsPanel" aria-hidden="true">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">SCREENWATCHER</span>
+            <h1>Sampleur instantané</h1>
+          </div>
+          <span class="version" id="version"></span>
+        </div>
+
+        <fieldset class="format-picker">
+          <legend>Type de capture</legend>
+          <label>
+            <input type="radio" name="kind" value="video" checked>
+            <span>VIDÉO</span><small>image + son</small>
+          </label>
+          <label>
+            <input type="radio" name="kind" value="wav">
+            <span>WAV</span><small>PCM brut</small>
+          </label>
+          <label>
+            <input type="radio" name="kind" value="mp3">
+            <span>MP3</span><small>320 kb/s</small>
+          </label>
+        </fieldset>
+
+        <div class="settings-grid">
+          <label class="field full-width video-only">
+            <span>Format vidéo</span>
+            <select id="videoFormat">
+              <option value="mp4_h264">MP4 · H.264 — universel</option>
+              <option value="mp4_hevc">MP4 · HEVC — plus compact</option>
+              <option value="mkv_h264">MKV · H.264 — robuste</option>
+              <option value="webm_vp9">WebM · VP9 — export quasi immédiat</option>
+            </select>
+          </label>
+
+          <label class="field full-width video-only">
+            <span>Écran ou fenêtre</span>
+            <span class="select-with-action">
+              <select id="source"></select>
+              <button class="refresh-button" id="refreshSources" type="button" title="Actualiser les fenêtres" aria-label="Actualiser les sources">↻</button>
+            </span>
+          </label>
+
+          <label class="field full-width">
+            <span>Flux audio</span>
+            <select id="audioSource">
+              <option value="system">Son du système</option>
+              <option value="system_mic">Système + microphone</option>
+              <option value="mic">Microphone uniquement</option>
+              <option value="none" class="video-only-option">Sans audio</option>
+            </select>
+          </label>
+
+          <label class="field full-width mic-setting" id="micField" hidden>
+            <span>Microphone</span>
+            <select id="microphone"><option value="default">Microphone par défaut</option></select>
+          </label>
+
+          <label class="field video-only">
+            <span>Résolution</span>
+            <select id="resolution">
+              <option value="auto">Auto · native</option>
+              <option value="1080">1080p max.</option>
+              <option value="2160">2160p / 4K max.</option>
+            </select>
+          </label>
+          <label class="field video-only">
+            <span>Fluidité</span>
+            <select id="fps">
+              <option value="30">30 FPS</option>
+              <option value="60">60 FPS</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Décompte</span>
+            <select id="countdown">
+              <option value="0">Aucun</option>
+              <option value="3">3 secondes</option>
+              <option value="5">5 secondes</option>
+            </select>
+          </label>
+          <label class="field range-field mic-setting" id="micGainField" hidden>
+            <span>Niveau micro <output id="micGainValue">80 %</output></span>
+            <input id="micGain" type="range" min="0" max="150" step="5" value="80">
+          </label>
+        </div>
+
+        <div class="output-card">
+          <div class="output-copy">
+            <span>Dossier des captures</span>
+            <strong id="outputDirectory"></strong>
+          </div>
+          <button class="small-button" id="chooseOutput" type="button">Changer</button>
+        </div>
+
+        <details class="advanced" id="advancedOptions">
+          <summary>Confort et discrétion</summary>
+          <div class="switch-list">
+            <label class="switch-row video-only">
+              <span><strong>Capturer le curseur</strong><small>Visible dans la vidéo</small></span>
+              <input type="checkbox" id="captureCursor"><i></i>
+            </label>
+            <label class="switch-row">
+              <span><strong>Transparent pendant la capture</strong><small>Réapparaît au survol</small></span>
+              <input type="checkbox" id="fadeDuringRecording"><i></i>
+            </label>
+            <label class="switch-row">
+              <span><strong>Discret en arrière-plan</strong><small>S’estompe aussi en plein écran</small></span>
+              <input type="checkbox" id="fadeWhenInactive"><i></i>
+            </label>
+            <label class="switch-row">
+              <span><strong>Afficher le petit timer</strong><small>Sinon seul l’état est visible</small></span>
+              <input type="checkbox" id="showTimer"><i></i>
+            </label>
+            <label class="switch-row">
+              <span><strong>Lancer avec Windows</strong><small>Activé par défaut, désactivable ici</small></span>
+              <input type="checkbox" id="launchAtStartup"><i></i>
+            </label>
+            <label class="switch-row">
+              <span><strong>Notification de fin</strong><small>Un clic ouvre le fichier</small></span>
+              <input type="checkbox" id="notifications"><i></i>
+            </label>
+            <label class="switch-row">
+              <span><strong id="shortcutTitle">Raccourci Ctrl + *</strong><small id="shortcutHint">Démarrer ou arrêter partout</small></span>
+              <input type="checkbox" id="globalShortcut"><i></i>
+            </label>
+          </div>
+        </details>
+
+        <div class="last-file" id="lastFile" hidden>
+          <div><span>Dernière capture</span><strong id="lastFileName"></strong></div>
+          <button class="small-button accent" id="revealFile" type="button">Afficher</button>
+        </div>
+
+        <div class="panel-actions">
+          <button class="text-button" id="openOutput" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h7l2 2h9v10H3v-12Z"/></svg>
+            Ouvrir les captures
+          </button>
+          <button class="text-button danger" id="quitButton" type="button">Quitter</button>
+        </div>
+
+        <footer class="credits">
+          <span>SEVENTHMOON</span>
+          <strong>SeventhMoon 2026 / Arthur Lombard</strong>
+        </footer>
+      </section>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

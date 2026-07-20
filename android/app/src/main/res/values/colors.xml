@@ -1,0 +1,10 @@
+<resources>
+    <color name="surface">#101318</color>
+    <color name="panel">#191D24</color>
+    <color name="panel_2">#222831</color>
+    <color name="text">#F4F6F8</color>
+    <color name="muted">#98A1AE</color>
+    <color name="red">#FF3B4F</color>
+    <color name="cyan">#5BE1D4</color>
+    <color name="green">#32D583</color>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/surface" android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SCREENWATCHER" android:textColor="@color/cyan" android:textSize="12sp" android:textStyle="bold" android:letterSpacing="0.18" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="Sampleur instantané" android:textColor="@color/text" android:textSize="28sp" android:textStyle="bold" />
+        <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Le bouton rouge reste au-dessus de vos applications." android:textColor="@color/muted" android:textSize="14sp" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="22dp" android:background="@drawable/panel_background" android:orientation="vertical" android:padding="18dp">
+            <TextView style="@style/FieldLabel" android:text="TYPE DE CAPTURE" /><Spinner android:id="@+id/mode" style="@style/FieldSpinner" />
+            <TextView style="@style/FieldLabel" android:layout_marginTop="15dp" android:text="FLUX AUDIO" /><Spinner android:id="@+id/audio" style="@style/FieldSpinner" />
+            <TextView style="@style/FieldLabel" android:layout_marginTop="15dp" android:text="QUALITÉ VIDÉO" /><Spinner android:id="@+id/quality" style="@style/FieldSpinner" />
+            <TextView style="@style/FieldLabel" android:layout_marginTop="15dp" android:text="FLUIDITÉ" /><Spinner android:id="@+id/fps" style="@style/FieldSpinner" />
+        </LinearLayout>
+
+        <Button android:id="@+id/showBubble" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:background="@drawable/button_accent" android:text="AFFICHER LE BOUTON ROUGE" android:textColor="#071411" android:textStyle="bold" />
+        <Button android:id="@+id/hideBubble" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:backgroundTint="@color/panel_2" android:text="Masquer le bouton" android:textColor="@color/text" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:text="Android demande une confirmation système à chaque nouvelle capture. L’audio interne dépend aussi de l’autorisation de l’application diffusée ; les contenus protégés restent exclus." android:textColor="@color/muted" android:textSize="12sp" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="32dp" android:gravity="center" android:text="SEVENTHMOON 2026 / ARTHUR LOMBARD" android:textColor="@color/cyan" android:textSize="10sp" android:textStyle="bold" android:letterSpacing="0.08" />
+    </LinearLayout>
+</ScrollView>
