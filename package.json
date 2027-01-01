@@ -1,6 +1,6 @@
 {
   "name": "screenwatcher",
-  "version": "0.3.0",
+  "version": "0.4.1",
   "description": "Sampleur vidéo et audio Windows discret, instantané et ludique.",
   "main": "src/main.js",
   "author": "SeventhMoon 2026 / Arthur Lombard",
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js && node --check src/lib/ffmpeg.js && node --check src/lib/recording-session.js && node --check src/lib/state-store.js",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js && node --check src/renderer/button-gesture.js && node --check src/renderer/capture-options.js && node --check src/lib/ffmpeg.js && node --check src/lib/recording-session.js && node --check src/lib/state-store.js",
     "dist": "npm run test && electron-builder --win nsis",
     "pack": "electron-builder --dir"
   },

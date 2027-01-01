@@ -20,11 +20,13 @@ const {
 const { RecordingSession } = require('./lib/recording-session');
 const { resolveFfmpegPath } = require('./lib/ffmpeg');
 const { StateStore } = require('./lib/state-store');
+const { resolutions, chooseCaptureSource } = require('./renderer/capture-options');
 
 const IDLE_SIZE = 72;
 const COMPACT_HEIGHT = 78;
-const EXPANDED_HEIGHT = 720;
-const WINDOW_WIDTH = 350;
+const EXPANDED_HEIGHT = 560;
+const WINDOW_WIDTH = 310;
+const COMPACT_WIDTH = 280;
 const RECORD_SHORTCUTS = ['Control+*', 'Control+nummult'];
 const DEFAULT_PREFERENCES = Object.freeze({
   kind: 'video',
@@ -51,8 +53,7 @@ let mainWindow;
 let tray;
 let store;
 let activeRecording;
-let selectedSourceId = '';
-let selectedDisplayId = '';
+let pendingDisplayCapture;
 let gpuInfo = {};
 let isQuitting = false;
 let compactPositionBeforeExpand;
@@ -65,6 +66,7 @@ let rendererSuccess = false;
 let settingsOpen = false;
 let widgetMode = 'idle';
 let shortcutRegistered = false;
+let widgetDrag;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -80,7 +82,7 @@ function booleanPreference(value, fallback) {
 function validatePreferences(input = {}) {
   const validKinds = ['video', 'wav', 'mp3'];
   const validFormats = ['mp4_h264', 'mp4_hevc', 'mkv_h264', 'webm_vp9'];
-  const validResolutions = ['auto', '1080', '2160'];
+  const validResolutions = ['auto', ...Object.keys(resolutions)];
   const validFps = [30, 60];
   const validAudioSources = ['system', 'system_mic', 'mic', 'none'];
   const validCountdowns = [0, 3, 5];
@@ -95,7 +97,7 @@ function validatePreferences(input = {}) {
     displayId: String(input.displayId || ''),
     audioSource: validAudioSources.includes(input.audioSource) ? input.audioSource : defaults.audioSource,
     micDeviceId: typeof input.micDeviceId === 'string' ? input.micDeviceId : defaults.micDeviceId,
-    micGain: Math.max(0, Math.min(150, Number(input.micGain) || defaults.micGain)),
+    micGain: Math.max(0, Math.min(150, Number.isFinite(Number(input.micGain)) ? Number(input.micGain) : defaults.micGain)),
     captureCursor: booleanPreference(input.captureCursor, defaults.captureCursor),
     countdown: validCountdowns.includes(Number(input.countdown)) ? Number(input.countdown) : defaults.countdown,
     showTimer: booleanPreference(input.showTimer, defaults.showTimer),
@@ -127,8 +129,8 @@ function safeWindowPosition(savedPosition) {
 function saveWindowPosition() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const bounds = mainWindow.getBounds();
-  const x = Math.round(bounds.x + (bounds.width - IDLE_SIZE) / 2);
-  const y = Math.round(bounds.y + (bounds.height - IDLE_SIZE) / 2);
+  const x = bounds.x;
+  const y = bounds.y;
   store.set('windowPosition', { x, y });
 }
 
@@ -172,14 +174,14 @@ function configureGlobalShortcut(preferences = validatePreferences(store.get('pr
   return shortcutRegistered;
 }
 
-function boundedCenteredBounds(bounds, width, height) {
-  const centerX = bounds.x + bounds.width / 2;
-  const centerY = bounds.y + bounds.height / 2;
+function clampBounds(bounds) {
   const display = screen.getDisplayMatching(bounds);
   const area = display.workArea;
+  const width = Math.min(bounds.width, area.width);
+  const height = Math.min(bounds.height, area.height);
   return {
-    x: Math.max(area.x, Math.min(area.x + area.width - width, Math.round(centerX - width / 2))),
-    y: Math.max(area.y, Math.min(area.y + area.height - height, Math.round(centerY - height / 2))),
+    x: Math.max(area.x, Math.min(area.x + area.width - width, bounds.x)),
+    y: Math.max(area.y, Math.min(area.y + area.height - height, bounds.y)),
     width,
     height,
   };
@@ -189,10 +191,10 @@ function setWidgetMode(mode) {
   widgetMode = mode === 'active' ? 'active' : 'idle';
   if (!mainWindow || mainWindow.isDestroyed() || windowExpanded) return;
   const bounds = mainWindow.getBounds();
-  const width = widgetMode === 'idle' ? IDLE_SIZE : WINDOW_WIDTH;
+  const width = widgetMode === 'idle' ? IDLE_SIZE : COMPACT_WIDTH;
   const height = widgetMode === 'idle' ? IDLE_SIZE : COMPACT_HEIGHT;
   movingProgrammatically = true;
-  mainWindow.setBounds(boundedCenteredBounds(bounds, width, height), true);
+  mainWindow.setBounds(clampBounds({ ...bounds, width, height }));
   setTimeout(() => { movingProgrammatically = false; }, 250);
 }
 
@@ -314,23 +316,32 @@ async function captureSourcesForRenderer() {
 
 async function configureDisplayCapture() {
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const trustedWindow = webContents === mainWindow?.webContents;
+    const trustedWindow = webContents && webContents === mainWindow?.webContents && details.isMainFrame !== false;
     const audioOnly = permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.every((type) => type === 'audio');
-    callback(Boolean(trustedWindow && audioOnly));
+    const display = permission === 'display-capture' && pendingDisplayCapture;
+    callback(Boolean(trustedWindow && (audioOnly || display)));
   });
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (!request.frame || request.frame !== mainWindow?.webContents.mainFrame) return callback(null);
+    const target = pendingDisplayCapture;
+    pendingDisplayCapture = null;
+    if (!target || !request.videoRequested) return callback(null);
+    if (target.systemAudioOnly) {
+      // getDisplayMedia requires video. Use this app's frame for the temporary track.
+      return callback(request.audioRequested ? { video: request.frame, audio: 'loopback' } : null);
+    }
+
+    let source;
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
-      const requested = sources.find((source) => source.id === selectedSourceId);
-      const displayMatch = sources.find((source) => String(source.display_id) === String(selectedDisplayId));
-      const primaryId = String(screen.getPrimaryDisplay().id);
-      const primary = sources.find((source) => source.id.startsWith('screen:') && String(source.display_id) === primaryId);
-      const source = requested || displayMatch || primary || sources.find((item) => item.id.startsWith('screen:'));
-      if (!source) return callback({});
-      callback({ video: source, audio: request.audioRequested ? 'loopback' : undefined });
+      source = chooseCaptureSource(sources, {
+        ...target,
+        primaryDisplayId: String(screen.getPrimaryDisplay().id),
+      });
     } catch {
-      callback({});
+      return callback(null);
     }
+    return callback(source ? { video: source, audio: request.audioRequested ? 'loopback' : undefined } : null);
   });
 }
 
@@ -348,11 +359,34 @@ function showCaptureNotification(outputPath) {
 }
 
 function registerIpcHandlers() {
+  ipcMain.on('app:drag-widget', (event, request = {}) => {
+    if (event.sender !== mainWindow?.webContents || mainWindow.isDestroyed()) return;
+    const { action, point } = request;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+    if (action === 'start') {
+      widgetDrag = { origin: point, bounds: mainWindow.getBounds() };
+      return;
+    }
+    if (!widgetDrag || !['move', 'end'].includes(action)) return;
+    const bounds = clampBounds({
+      ...widgetDrag.bounds,
+      x: Math.round(widgetDrag.bounds.x + point.x - widgetDrag.origin.x),
+      y: Math.round(widgetDrag.bounds.y + point.y - widgetDrag.origin.y),
+    });
+    movingProgrammatically = true;
+    mainWindow.setBounds(bounds);
+    if (action === 'end') {
+      widgetDrag = null;
+      if (windowExpanded) compactPositionBeforeExpand = { ...bounds };
+      saveWindowPosition();
+      movingProgrammatically = false;
+    }
+  });
   ipcMain.handle('app:get-info', async () => ({
     version: app.getVersion(),
     outputDirectory: store.get('outputDirectory'),
     preferences: validatePreferences(store.get('preferences')),
-    sources: await captureSourcesForRenderer(),
+    sources: await captureSourcesForRenderer().catch(() => []),
     shortcut: 'Ctrl+*',
     shortcutRegistered,
     packaged: app.isPackaged,
@@ -366,9 +400,9 @@ function registerIpcHandlers() {
     windowExpanded = expanded;
     const bounds = mainWindow.getBounds();
     const workArea = screen.getDisplayMatching(bounds).workArea;
-    const preferredHeight = Math.max(420, Math.min(EXPANDED_HEIGHT, Number(request.preferredHeight) || EXPANDED_HEIGHT));
+    const preferredHeight = Math.max(320, Math.min(EXPANDED_HEIGHT, Number(request.preferredHeight) || 520));
     const height = expanded ? Math.min(preferredHeight, workArea.height - 12) : (widgetMode === 'idle' ? IDLE_SIZE : COMPACT_HEIGHT);
-    const width = expanded ? WINDOW_WIDTH : (widgetMode === 'idle' ? IDLE_SIZE : WINDOW_WIDTH);
+    const width = expanded ? WINDOW_WIDTH : (widgetMode === 'idle' ? IDLE_SIZE : COMPACT_WIDTH);
     let y = bounds.y;
     if (expanded) {
       if (!compactPositionBeforeExpand) compactPositionBeforeExpand = { ...bounds };
@@ -377,12 +411,12 @@ function registerIpcHandlers() {
       y = compactPositionBeforeExpand.y;
     }
     movingProgrammatically = true;
-    mainWindow.setBounds({
-      x: expanded ? boundedCenteredBounds(bounds, width, height).x : (compactPositionBeforeExpand?.x ?? bounds.x),
+    mainWindow.setBounds(clampBounds({
+      x: expanded ? bounds.x : (compactPositionBeforeExpand?.x ?? bounds.x),
       y,
       width,
       height,
-    }, true);
+    }));
     if (!expanded) compactPositionBeforeExpand = null;
     setTimeout(() => { movingProgrammatically = false; }, 250);
   });
@@ -400,8 +434,6 @@ function registerIpcHandlers() {
   ipcMain.handle('app:save-preferences', (_event, preferences) => {
     const validated = validatePreferences(preferences);
     store.set('preferences', validated);
-    selectedSourceId = validated.sourceId;
-    selectedDisplayId = validated.displayId;
     configureGlobalShortcut(validated);
     applyLaunchAtStartup(validated.launchAtStartup);
     applyWindowOpacity();
@@ -436,9 +468,15 @@ function registerIpcHandlers() {
     app.quit();
   });
 
-  ipcMain.handle('capture:set-target', (_event, target = {}) => {
-    selectedSourceId = String(target.sourceId || '');
-    selectedDisplayId = String(target.displayId || '');
+  ipcMain.handle('capture:set-target', (event, target) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      throw new Error('Demande de capture non autorisée.');
+    }
+    pendingDisplayCapture = {
+      systemAudioOnly: target?.systemAudioOnly === true,
+      sourceId: String(target?.sourceId || ''),
+      displayId: String(target?.displayId || ''),
+    };
   });
 
   ipcMain.handle('capture:start', async (_event, meta) => {
@@ -480,6 +518,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('capture:abort', async () => {
+    pendingDisplayCapture = null;
     if (!activeRecording) return;
     const recording = activeRecording;
     activeRecording = null;
@@ -498,8 +537,6 @@ if (gotLock) {
     });
     const preferences = validatePreferences(store.get('preferences'));
     store.set('preferences', preferences);
-    selectedSourceId = preferences.sourceId;
-    selectedDisplayId = preferences.displayId;
     gpuInfo = await app.getGPUInfo('basic').catch(() => ({}));
     await fs.promises.mkdir(store.get('outputDirectory'), { recursive: true });
     applyLaunchAtStartup(preferences.launchAtStartup);

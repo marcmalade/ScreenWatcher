@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('screenWatcher', {
   resize: (expanded, preferredHeight) => ipcRenderer.invoke('app:resize', { expanded: Boolean(expanded), preferredHeight }),
   setWidgetMode: (mode) => ipcRenderer.invoke('app:set-widget-mode', mode),
   setPresentation: (state) => ipcRenderer.invoke('app:set-presentation', state),
+  dragWidget: (action, point) => ipcRenderer.send('app:drag-widget', { action, point }),
   savePreferences: (preferences) => ipcRenderer.invoke('app:save-preferences', preferences),
   chooseOutput: () => ipcRenderer.invoke('app:choose-output'),
   openOutput: () => ipcRenderer.invoke('app:open-output'),

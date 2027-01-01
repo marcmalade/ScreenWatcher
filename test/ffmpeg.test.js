@@ -38,8 +38,12 @@ test('prend en charge HEVC, MKV et WebM sans transcodage inutile', () => {
 
 test('la résolution auto ne redimensionne pas et les limites n’agrandissent pas la source', () => {
   assert.equal(scaleFilter('auto'), null);
-  assert.match(scaleFilter('1080'), /min\(1920,iw\)/);
-  assert.match(scaleFilter('2160'), /min\(3840,iw\)/);
+  assert.match(scaleFilter('1080'), /1920,1080/);
+  assert.match(scaleFilter('2160'), /3840,2160/);
+  for (const resolution of ['360', '480', '720', '900', '1080', '1440', '2160']) {
+    assert.match(scaleFilter(resolution), /gte\(iw,ih\)/);
+    assert.match(scaleFilter(resolution), /force_divisible_by=2/);
+  }
 });
 
 test('l’export vidéo produit du H.264 yuv420p et conserve l’audio en AAC', () => {

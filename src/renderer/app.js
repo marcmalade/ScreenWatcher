@@ -69,7 +69,7 @@ let lastOutputPath;
 let toastHandle;
 let countdownToken = 0;
 let stopping = false;
-let availableMicrophoneCount = 0;
+let startPending = false;
 
 function selectedKind() {
   return document.querySelector('input[name="kind"]:checked').value;
@@ -132,8 +132,8 @@ function updateKindUi() {
 }
 
 function desiredExpandedHeight() {
-  if (elements.advancedOptions.open) return 720;
-  return selectedKind() === 'video' ? 720 : 560;
+  if (elements.advancedOptions.open) return 560;
+  return selectedKind() === 'video' ? 450 : 370;
 }
 
 function setPhase(nextPhase, statusText) {
@@ -144,7 +144,7 @@ function setPhase(nextPhase, statusText) {
   const idleOnly = phase === 'idle' && !expanded;
   elements.widget.classList.toggle('idle-shell', idleOnly);
   elements.widget.classList.toggle('busy', phase !== 'idle');
-  elements.recordButton.disabled = phase === 'arming' || phase === 'encoding' || phase === 'success';
+  elements.recordButton.setAttribute('aria-disabled', String(phase === 'arming' || phase === 'encoding' || phase === 'success'));
   elements.pauseButton.hidden = phase !== 'recording' && phase !== 'paused';
   elements.pauseButton.setAttribute('aria-label', phase === 'paused' ? 'Reprendre' : 'Mettre en pause');
   elements.pauseButton.title = phase === 'paused' ? 'Reprendre' : 'Pause';
@@ -164,7 +164,7 @@ function startTimer() {
   timerHandle = setInterval(() => {
     elements.timer.textContent = formatElapsed(currentElapsedTime());
     elements.recordButton.title = `Capture · ${formatElapsed(currentElapsedTime())}`;
-  }, 250);
+  }, 1000);
 }
 
 function stopTimer() {
@@ -188,7 +188,7 @@ async function toggleSettings(force) {
   await api.resize(expanded, desiredExpandedHeight());
   if (!expanded) await api.setWidgetMode('idle');
   if (expanded) {
-    refreshSources().catch(() => {});
+    if (selectedKind() === 'video') refreshSources().catch(() => {});
     refreshMicrophones().catch(() => {});
   }
   syncPresentation();
@@ -235,7 +235,10 @@ async function savePreferences() {
 
 async function refreshSources(providedSources) {
   const sources = providedSources || await api.getCaptureSources();
-  const preferredId = elements.source.value || preferences?.sourceId;
+  const previous = selectedSourceData();
+  const target = previous.sourceId || previous.displayId
+    ? previous
+    : { sourceId: preferences?.sourceId, displayId: preferences?.displayId };
   elements.source.replaceChildren();
   const screens = document.createElement('optgroup');
   screens.label = 'Écrans';
@@ -250,64 +253,58 @@ async function refreshSources(providedSources) {
   }
   if (screens.children.length) elements.source.append(screens);
   if (windows.children.length) elements.source.append(windows);
-  const preferredExists = [...elements.source.options].some((option) => option.value === preferredId);
-  if (preferredExists) elements.source.value = preferredId;
+  const source = window.captureOptions.chooseCaptureSource(sources, target);
+  if (source) elements.source.value = source.id;
   else {
-    const primary = sources.find((source) => source.primary) || sources.find((source) => source.type === 'screen');
-    if (primary) elements.source.value = primary.id;
+    const unavailable = document.createElement('option');
+    unavailable.value = target.sourceId || '';
+    unavailable.dataset.displayId = target.displayId || '';
+    unavailable.dataset.unavailable = 'true';
+    unavailable.textContent = target.sourceId || target.displayId
+      ? 'Source indisponible : en choisir une autre'
+      : 'Choisir une source disponible';
+    unavailable.disabled = true;
+    elements.source.prepend(unavailable);
+    unavailable.selected = true;
   }
 }
 
-async function refreshMicrophones() {
-  const devices = await navigator.mediaDevices.enumerateDevices();
+async function refreshMicrophones(preferredId = elements.microphone.value || preferences?.micDeviceId || 'default') {
+  const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
   const microphones = devices.filter((device) => device.kind === 'audioinput');
-  availableMicrophoneCount = microphones.filter((device) => device.deviceId !== 'default').length || microphones.length;
-  const preferredId = elements.microphone.value || preferences?.micDeviceId || 'default';
   elements.microphone.replaceChildren();
   const defaultOption = document.createElement('option');
   defaultOption.value = 'default';
-  defaultOption.textContent = availableMicrophoneCount ? 'Microphone par défaut' : 'Aucun microphone détecté';
+  defaultOption.textContent = microphones.length ? 'Microphone par défaut' : 'Aucun microphone détecté';
   elements.microphone.append(defaultOption);
   microphones.forEach((device, index) => {
-    if (device.deviceId === 'default') return;
+    if (!device.deviceId || device.deviceId === 'default') return;
     const option = document.createElement('option');
     option.value = device.deviceId;
     option.textContent = device.label || `Microphone ${index + 1}`;
     elements.microphone.append(option);
   });
-  if ([...elements.microphone.options].some((option) => option.value === preferredId)) elements.microphone.value = preferredId;
-  for (const value of ['system_mic', 'mic']) {
-    const option = [...elements.audioSource.options].find((item) => item.value === value);
-    if (option) option.disabled = availableMicrophoneCount === 0;
+  if (![...elements.microphone.options].some((option) => option.value === preferredId)) {
+    const unavailable = document.createElement('option');
+    unavailable.value = preferredId;
+    unavailable.textContent = 'Microphone choisi indisponible';
+    unavailable.disabled = true;
+    elements.microphone.append(unavailable);
   }
-  if (!availableMicrophoneCount && usesMicrophone(elements.audioSource.value)) {
-    elements.audioSource.value = 'system';
-    updateKindUi();
-  }
-  return availableMicrophoneCount;
+  elements.microphone.value = preferredId;
 }
 
-function preferredCaptureSize(resolution) {
-  if (resolution === '1080') return { width: 1920, height: 1080 };
-  if (resolution === '2160') return { width: 3840, height: 2160 };
-  return {};
-}
-
-function selectVideoMimeType() {
-  const candidates = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm;codecs=vp9',
-    'video/webm',
-  ];
+function selectVideoMimeType(videoFormat) {
+  const codecs = videoFormat === 'webm_vp9' ? ['vp9', 'vp8'] : ['vp8', 'vp9'];
+  const candidates = codecs.flatMap((codec) => [`video/webm;codecs=${codec},opus`, `video/webm;codecs=${codec}`]);
+  candidates.push('video/webm');
   return candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate)) || '';
 }
 
 function videoBitrate(stream, fps) {
   const settings = stream.getVideoTracks()[0]?.getSettings() || {};
   const pixels = (settings.width || 1920) * (settings.height || 1080);
-  const base = pixels >= 3840 * 2000 ? 36_000_000 : pixels >= 2560 * 1400 ? 24_000_000 : 14_000_000;
-  return Math.round(base * (fps >= 60 ? 1.55 : 1));
+  return Math.round(Math.max(1_500_000, Math.min(55_000_000, pixels * fps * 0.16)));
 }
 
 function enqueueChunk(arrayBufferPromise) {
@@ -387,9 +384,12 @@ function usesMicrophone(audioSource) {
 }
 
 async function acquireCaptureStreams(settings) {
+  const needsVideo = settings.kind === 'video';
   const needsSystem = usesSystemAudio(settings.audioSource);
   const needsMicrophone = usesMicrophone(settings.audioSource);
-  const needsDisplay = settings.kind === 'video' || needsSystem;
+  const inputTracks = [];
+  const unavailableVideo = 'La source vidéo n’est plus disponible. Actualisez les sources ou sélectionnez-en une autre.';
+  const unavailableSystem = 'Son du système indisponible. Vérifiez le périphérique de sortie audio de Windows.';
   const audioConstraints = {
     channelCount: { ideal: 2 },
     sampleRate: { ideal: 48000 },
@@ -398,37 +398,71 @@ async function acquireCaptureStreams(settings) {
     noiseSuppression: false,
   };
 
-  if (needsDisplay) {
-    await api.setCaptureTarget({ sourceId: settings.sourceId, displayId: settings.displayId });
-    const size = preferredCaptureSize(settings.resolution);
-    displayStream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        width: size.width ? { ideal: size.width } : undefined,
-        height: size.height ? { ideal: size.height } : undefined,
+  if (needsVideo || needsSystem) {
+    if (needsVideo && elements.source.selectedOptions[0]?.dataset.unavailable) throw new Error(unavailableVideo);
+    await api.setCaptureTarget(needsVideo
+      ? { sourceId: settings.sourceId, displayId: settings.displayId }
+      : { systemAudioOnly: true });
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: needsVideo ? {
+          frameRate: { ideal: settings.fps, max: settings.fps },
+          cursor: settings.captureCursor ? 'always' : 'never',
+        } : true,
+        audio: needsSystem ? audioConstraints : false,
+      });
+    } catch (error) {
+      throw new Error(needsVideo
+        ? 'La source vidéo est indisponible ou l’accès a été refusé. Vérifiez la source et les autorisations Windows.'
+        : unavailableSystem, { cause: error });
+    }
+
+    const videoTrack = displayStream.getVideoTracks()[0];
+    if (needsVideo) {
+      if (!videoTrack || videoTrack.readyState === 'ended') throw new Error(unavailableVideo);
+      inputTracks.push(videoTrack);
+      const native = videoTrack.getSettings();
+      const size = window.captureOptions.captureSize(settings.resolution, native.width || 1920, native.height || 1080);
+      if (size) await videoTrack.applyConstraints({
+        width: { max: size.width }, height: { max: size.height },
         frameRate: { ideal: settings.fps, max: settings.fps },
-        cursor: settings.captureCursor ? 'always' : 'never',
-      },
-      audio: needsSystem ? audioConstraints : false,
-    });
-    const audioTrack = displayStream.getAudioTracks()[0];
-    if (audioTrack) await audioTrack.applyConstraints(audioConstraints).catch(() => {});
+      });
+    } else {
+      videoTrack?.stop();
+    }
+    if (needsSystem) {
+      const audioTrack = displayStream.getAudioTracks()[0];
+      if (!audioTrack || audioTrack.readyState === 'ended') throw new Error(unavailableSystem);
+      inputTracks.push(audioTrack);
+      await audioTrack.applyConstraints(audioConstraints).catch(() => {});
+    }
   }
 
   if (needsMicrophone) {
-    microphoneStream = await navigator.mediaDevices.getUserMedia({
-      video: false,
-      audio: {
-        ...audioConstraints,
-        deviceId: settings.micDeviceId && settings.micDeviceId !== 'default' ? { exact: settings.micDeviceId } : undefined,
-      },
-    });
+    const unavailableMic = 'Microphone indisponible. Rebranchez-le ou choisissez un autre microphone dans les réglages.';
+    try {
+      microphoneStream = await navigator.mediaDevices.getUserMedia({
+        video: false,
+        audio: {
+          ...audioConstraints,
+          deviceId: settings.micDeviceId && settings.micDeviceId !== 'default' ? { exact: settings.micDeviceId } : undefined,
+        },
+      });
+    } catch (error) {
+      throw new Error(error.name === 'NotAllowedError'
+        ? 'Accès au microphone refusé. Vérifiez les autorisations de confidentialité dans Windows.'
+        : unavailableMic, { cause: error });
+    }
+    const micTrack = microphoneStream.getAudioTracks()[0];
+    if (!micTrack || micTrack.readyState === 'ended') throw new Error(unavailableMic);
+    inputTracks.push(micTrack);
     await refreshMicrophones().catch(() => {});
   }
 
-  if (settings.kind === 'video' && !displayStream?.getVideoTracks().length) throw new Error('Aucune source vidéo disponible.');
-  if (settings.audioSource !== 'none') {
-    audioGraph = await prepareAudioGraph(needsSystem ? displayStream : null, needsMicrophone ? microphoneStream : null, settings.micGain, settings.kind !== 'video');
+  if (needsSystem || needsMicrophone) {
+    audioGraph = await prepareAudioGraph(needsSystem ? displayStream : null, microphoneStream, settings.micGain, !needsVideo);
   }
+  return inputTracks;
 }
 
 async function runCountdown(seconds) {
@@ -445,14 +479,15 @@ async function runCountdown(seconds) {
 }
 
 async function startRecording() {
-  const settings = await savePreferences();
-  if (expanded) await toggleSettings(false);
-  setPhase('arming', 'Préparation des sources…');
-  uploadChain = Promise.resolve();
-  stopping = false;
-
+  if (startPending) return;
+  startPending = true;
   try {
-    await acquireCaptureStreams(settings);
+    const settings = await savePreferences();
+    if (expanded) await toggleSettings(false);
+    setPhase('arming', 'Préparation des sources…');
+    uploadChain = Promise.resolve();
+    stopping = false;
+    const inputTracks = await acquireCaptureStreams(settings);
     if (!await runCountdown(settings.countdown)) {
       await cleanupCapture();
       setPhase('idle', 'Capture annulée');
@@ -462,7 +497,7 @@ async function startRecording() {
     if (settings.kind === 'video') {
       const tracks = [...displayStream.getVideoTracks(), ...(audioGraph?.destination.stream.getAudioTracks() || [])];
       recorderStream = new MediaStream(tracks);
-      const mimeType = selectVideoMimeType();
+      const mimeType = selectVideoMimeType(settings.videoFormat);
       const recorderOptions = { videoBitsPerSecond: videoBitrate(displayStream, settings.fps), audioBitsPerSecond: 256_000 };
       if (mimeType) recorderOptions.mimeType = mimeType;
       mediaRecorder = new MediaRecorder(recorderStream, recorderOptions);
@@ -477,42 +512,52 @@ async function startRecording() {
       sampleRate: audioGraph?.context.sampleRate || 48000,
       channels: audioGraph?.channels || 2,
     });
+    if (inputTracks.some((track) => track.readyState === 'ended')) {
+      throw new Error('Une source s’est interrompue avant le démarrage. Vérifiez vos sources et réessayez.');
+    }
     setPhase('recording', settings.kind === 'video' ? `${settings.fps} FPS · ${settings.resolution === 'auto' ? 'natif' : `${settings.resolution}p max.`}` : settings.kind === 'wav' ? 'PCM 48 kHz · stéréo' : 'MP3 320 kb/s · stéréo');
     if (mediaRecorder) mediaRecorder.start(1000);
     else beginPcmCapture(audioGraph);
     startTimer();
 
-    displayStream?.getVideoTracks()[0]?.addEventListener('ended', () => {
-      if (!stopping && (phase === 'recording' || phase === 'paused')) stopRecording();
-    }, { once: true });
+    for (const track of inputTracks) {
+      track.addEventListener('ended', () => {
+        if (!stopping && (phase === 'recording' || phase === 'paused')) stopRecording();
+      }, { once: true });
+    }
   } catch (error) {
     await cleanupCapture();
     await api.abortRecording().catch(() => {});
     setPhase('idle', 'Capture annulée');
-    const message = error.name === 'NotFoundError' ? 'Aucun microphone compatible n’est détecté.' : error.name === 'NotAllowedError' ? 'L’accès à cette source a été refusé par Windows.' : error.message || error;
-    showToast(message);
+    showToast(error.message || error);
+  } finally {
+    startPending = false;
   }
 }
 
 async function stopMediaInput() {
-  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-    await new Promise((resolve) => {
-      mediaRecorder.addEventListener('stop', resolve, { once: true });
-      mediaRecorder.stop();
-    });
-  }
-  mediaRecorder = null;
-  recorderStream = null;
-
-  if (audioGraph) {
-    if (audioGraph.processor) audioGraph.processor.onaudioprocess = null;
-    await audioGraph.context.close();
+  try {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      await new Promise((resolve) => {
+        mediaRecorder.addEventListener('stop', resolve, { once: true });
+        mediaRecorder.stop();
+      });
+    }
+  } finally {
+    mediaRecorder = null;
+    recorderStream = null;
+    displayStream?.getTracks().forEach((track) => track.stop());
+    microphoneStream?.getTracks().forEach((track) => track.stop());
+    displayStream = null;
+    microphoneStream = null;
+    const graph = audioGraph;
     audioGraph = null;
+    if (graph) {
+      if (graph.processor) graph.processor.onaudioprocess = null;
+      graph.destination.stream.getTracks().forEach((track) => track.stop());
+      await graph.context.close();
+    }
   }
-  displayStream?.getTracks().forEach((track) => track.stop());
-  microphoneStream?.getTracks().forEach((track) => track.stop());
-  displayStream = null;
-  microphoneStream = null;
 }
 
 async function cleanupCapture() {
@@ -537,6 +582,7 @@ async function stopRecording() {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     setPhase('idle', 'Prêt à sampler');
   } catch (error) {
+    await api.abortRecording().catch(() => {});
     setPhase('encoding', 'Échec de l’export');
     showToast(error.message || error);
     await new Promise((resolve) => setTimeout(resolve, 2200));
@@ -589,25 +635,48 @@ async function initialize() {
   updateShortcutStatus(info.shortcutRegistered);
   document.querySelector(`input[name="kind"][value="${preferences.kind}"]`).checked = true;
   await refreshSources(info.sources);
-  await refreshMicrophones().catch(() => {});
-  if (!availableMicrophoneCount && usesMicrophone(preferences.audioSource)) {
-    elements.audioSource.value = 'system';
-    preferences = await api.savePreferences(readPreferences());
-  }
-  elements.microphone.value = [...elements.microphone.options].some((option) => option.value === preferences.micDeviceId) ? preferences.micDeviceId : 'default';
+  await refreshMicrophones(preferences.micDeviceId).catch(() => {});
   updateKindUi();
   setPhase('idle', preferences.kind === 'video' ? 'Prêt à sampler' : 'Prêt à capter l’audio');
   syncPresentation();
 }
 
-elements.recordButton.addEventListener('click', toggleRecording);
+let dragFrame;
+let dragPoint;
+const buttonGesture = window.createButtonGesture({
+  drag(action, point) {
+    if (action === 'move') {
+      dragPoint = point;
+      if (!dragFrame) dragFrame = requestAnimationFrame(() => {
+        dragFrame = null;
+        api.dragWidget('move', dragPoint);
+      });
+    } else {
+      cancelAnimationFrame(dragFrame);
+      dragFrame = null;
+      api.dragWidget(action, point);
+      elements.recordButton.classList.toggle('dragging', action === 'start');
+    }
+  },
+  menu: () => { if (phase === 'idle') toggleSettings(); },
+});
+elements.recordButton.addEventListener('pointerdown', (event) => {
+  if (buttonGesture.down(event)) elements.recordButton.setPointerCapture(event.pointerId);
+});
+elements.recordButton.addEventListener('pointermove', (event) => buttonGesture.move(event));
+elements.recordButton.addEventListener('pointerup', (event) => buttonGesture.up(event));
+elements.recordButton.addEventListener('pointercancel', (event) => buttonGesture.up(event, true));
+elements.recordButton.addEventListener('lostpointercapture', (event) => buttonGesture.up(event, true));
+elements.recordButton.addEventListener('click', () => { if (!buttonGesture.consumeClick()) toggleRecording(); });
 elements.recordButton.addEventListener('contextmenu', (event) => {
   event.preventDefault();
-  if (phase === 'idle') toggleSettings(true);
 });
 elements.pauseButton.addEventListener('click', togglePause);
 elements.settingsButton.addEventListener('click', () => toggleSettings());
-document.querySelectorAll('input[name="kind"]').forEach((input) => input.addEventListener('change', savePreferences));
+document.querySelectorAll('input[name="kind"]').forEach((input) => input.addEventListener('change', async () => {
+  if (selectedKind() === 'video') await refreshSources().catch(() => {});
+  await savePreferences();
+}));
 [
   elements.videoFormat,
   elements.source,
@@ -630,8 +699,12 @@ elements.advancedOptions.addEventListener('toggle', () => {
   if (expanded) api.resize(true, desiredExpandedHeight()).catch(() => {});
 });
 elements.refreshSources.addEventListener('click', async () => {
-  await refreshSources();
-  await savePreferences();
+  try {
+    await refreshSources();
+    await savePreferences();
+  } catch {
+    showToast('Impossible d’actualiser les sources vidéo. Réessayez.');
+  }
 });
 elements.chooseOutput.addEventListener('click', async () => {
   const directory = await api.chooseOutput();

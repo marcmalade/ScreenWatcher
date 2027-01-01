@@ -10,11 +10,7 @@
   <body>
     <main class="widget" id="widget">
       <section class="compact" aria-label="Commandes d'enregistrement">
-        <div class="drag-zone" aria-label="Déplacer ScreenWatcher">
-          <span></span><span></span><span></span><span></span><span></span><span></span>
-        </div>
-
-        <button class="record-button" id="recordButton" type="button" aria-label="Démarrer l'enregistrement">
+        <button class="record-button" id="recordButton" type="button" aria-label="Démarrer l'enregistrement" title="Clic : capturer · clic droit : réglages · maintenir et glisser : déplacer">
           <span class="record-shape"></span>
           <span class="pulse-ring"></span>
           <svg class="check-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 12.5 3.4 3.4 7.7-8"/></svg>
@@ -69,16 +65,6 @@
 
         <div class="settings-grid">
           <label class="field full-width video-only">
-            <span>Format vidéo</span>
-            <select id="videoFormat">
-              <option value="mp4_h264">MP4 · H.264 — universel</option>
-              <option value="mp4_hevc">MP4 · HEVC — plus compact</option>
-              <option value="mkv_h264">MKV · H.264 — robuste</option>
-              <option value="webm_vp9">WebM · VP9 — export quasi immédiat</option>
-            </select>
-          </label>
-
-          <label class="field full-width video-only">
             <span>Écran ou fenêtre</span>
             <span class="select-with-action">
               <select id="source"></select>
@@ -105,7 +91,12 @@
             <span>Résolution</span>
             <select id="resolution">
               <option value="auto">Auto · native</option>
+              <option value="360">360p max.</option>
+              <option value="480">480p max.</option>
+              <option value="720">720p / HD max.</option>
+              <option value="900">900p max.</option>
               <option value="1080">1080p max.</option>
+              <option value="1440">1440p / QHD max.</option>
               <option value="2160">2160p / 4K max.</option>
             </select>
           </label>
@@ -116,6 +107,25 @@
               <option value="60">60 FPS</option>
             </select>
           </label>
+
+          <label class="field range-field mic-setting" id="micGainField" hidden>
+            <span>Niveau micro <output id="micGainValue">80 %</output></span>
+            <input id="micGain" type="range" min="0" max="150" step="5" value="80">
+          </label>
+        </div>
+
+        <details class="advanced" id="advancedOptions">
+          <summary>Réglages avancés</summary>
+          <div class="settings-grid">
+          <label class="field full-width video-only">
+            <span>Format vidéo</span>
+            <select id="videoFormat">
+              <option value="mp4_h264">MP4 · H.264 — universel</option>
+              <option value="mp4_hevc">MP4 · HEVC — plus compact</option>
+              <option value="mkv_h264">MKV · H.264 — robuste</option>
+              <option value="webm_vp9">WebM · VP9 — export quasi immédiat</option>
+            </select>
+          </label>
           <label class="field">
             <span>Décompte</span>
             <select id="countdown">
@@ -124,12 +134,7 @@
               <option value="5">5 secondes</option>
             </select>
           </label>
-          <label class="field range-field mic-setting" id="micGainField" hidden>
-            <span>Niveau micro <output id="micGainValue">80 %</output></span>
-            <input id="micGain" type="range" min="0" max="150" step="5" value="80">
-          </label>
-        </div>
-
+          </div>
         <div class="output-card">
           <div class="output-copy">
             <span>Dossier des captures</span>
@@ -137,9 +142,6 @@
           </div>
           <button class="small-button" id="chooseOutput" type="button">Changer</button>
         </div>
-
-        <details class="advanced" id="advancedOptions">
-          <summary>Confort et discrétion</summary>
           <div class="switch-list">
             <label class="switch-row video-only">
               <span><strong>Capturer le curseur</strong><small>Visible dans la vidéo</small></span>
@@ -170,6 +172,10 @@
               <input type="checkbox" id="globalShortcut"><i></i>
             </label>
           </div>
+        <footer class="credits">
+          <img src="../../assets/seventh-moon-labs.png" alt="Seventh Moon Labs">
+          <strong>SeventhMoon 2026 / Arthur Lombard</strong>
+        </footer>
         </details>
 
         <div class="last-file" id="lastFile" hidden>
@@ -185,14 +191,13 @@
           <button class="text-button danger" id="quitButton" type="button">Quitter</button>
         </div>
 
-        <footer class="credits">
-          <span>SEVENTHMOON</span>
-          <strong>SeventhMoon 2026 / Arthur Lombard</strong>
-        </footer>
+
       </section>
 
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
+    <script src="capture-options.js"></script>
+    <script src="button-gesture.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

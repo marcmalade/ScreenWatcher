@@ -2,6 +2,8 @@
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const { resolutions } = require('../renderer/capture-options');
+const encoderSelections = new Map();
 
 const VIDEO_FORMATS = Object.freeze({
   mp4_h264: { extension: 'mp4', codec: 'h264', label: 'H.264' },
@@ -47,28 +49,25 @@ function encoderArguments(encoder, quality = 'high') {
     return ['-c:v', encoder, '-usage', 'transcoding', '-quality', 'quality', '-rc', 'cqp', '-qp_i', isHigh ? '18' : '21', '-qp_p', isHigh ? '20' : '23'];
   }
   if (encoder.endsWith('_nvenc')) {
-    return ['-c:v', encoder, '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', isHigh ? '18' : '21', '-b:v', '0'];
+    return ['-c:v', encoder, '-preset', 'p4', '-tune', 'hq', '-rc', 'vbr', '-cq', isHigh ? '18' : '21', '-b:v', '0'];
   }
   if (encoder.endsWith('_qsv')) {
-    return ['-c:v', encoder, '-preset', 'slow', '-global_quality', isHigh ? '19' : '22'];
+    return ['-c:v', encoder, '-preset', 'medium', '-global_quality', isHigh ? '19' : '22'];
   }
   if (encoder.endsWith('_mf')) {
     return ['-c:v', encoder, '-quality', '90'];
   }
   if (encoder === 'libx265') {
-    return ['-c:v', encoder, '-preset', 'medium', '-crf', isHigh ? '20' : '24', '-x265-params', 'log-level=error'];
+    return ['-c:v', encoder, '-preset', 'fast', '-crf', isHigh ? '20' : '24', '-x265-params', 'log-level=error'];
   }
-  return ['-c:v', 'libx264', '-preset', 'medium', '-crf', isHigh ? '17' : '20'];
+  return ['-c:v', 'libx264', '-preset', 'fast', '-crf', isHigh ? '17' : '20'];
 }
 
 function scaleFilter(resolution) {
-  if (resolution === '1080') {
-    return "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
-  }
-  if (resolution === '2160') {
-    return "scale=w='min(3840,iw)':h='min(2160,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
-  }
-  return null;
+  const limit = resolutions[resolution];
+  if (!limit) return null;
+  const [longEdge, shortEdge] = limit;
+  return `scale=w='min(iw,if(gte(iw,ih),${longEdge},${shortEdge}))':h='min(ih,if(gte(iw,ih),${shortEdge},${longEdge}))':force_original_aspect_ratio=decrease:force_divisible_by=2`;
 }
 
 function buildVideoArguments({
@@ -175,10 +174,15 @@ async function probeEncoder(ffmpegPath, encoder, codec = 'h264') {
 }
 
 async function selectEncoder(ffmpegPath, gpuInfo, codec = 'h264') {
-  for (const encoder of encoderCandidates(gpuInfo, codec)) {
-    if (await probeEncoder(ffmpegPath, encoder, codec)) return encoder;
-  }
-  return softwareEncoder(codec);
+  const candidates = encoderCandidates(gpuInfo, codec);
+  const key = JSON.stringify([ffmpegPath, candidates]);
+  if (!encoderSelections.has(key)) encoderSelections.set(key, (async () => {
+    for (const encoder of candidates) {
+      if (await probeEncoder(ffmpegPath, encoder, codec)) return encoder;
+    }
+    return softwareEncoder(codec);
+  })());
+  return encoderSelections.get(key);
 }
 
 async function transcodeVideo({ ffmpegPath, inputPath, outputPath, options, gpuInfo, onProgress }) {
@@ -199,6 +203,7 @@ async function transcodeVideo({ ffmpegPath, inputPath, outputPath, options, gpuI
     return await attempt(preferredEncoder);
   } catch (error) {
     if (preferredEncoder === fallbackEncoder) throw error;
+    encoderSelections.set(JSON.stringify([ffmpegPath, encoderCandidates(gpuInfo, format.codec)]), Promise.resolve(fallbackEncoder));
     await fs.promises.rm(outputPath, { force: true });
     return attempt(fallbackEncoder);
   }
